@@ -1,5 +1,9 @@
 # Pulse
 
+[Open the live dashboard](https://pulse-sweta03.vercel.app/) · [View the API](https://pulse-sweta03.vercel.app/api/usage)
+
+The first screen highlights the largest increase in error rate. Choose Inspect to isolate that service, then compare its daily errors with latency and traffic. The chart opens on error rate because aggregate traffic can hide a reliability problem. The theme follows the device until you choose light or dark.
+
 A morning operations dashboard for the October 1–30, 2026 service snapshot. Start with the priority insight, inspect the selected service, then switch between volume, error rate, peak latency and known cost. Search narrows the table and its CSV export.
 
 ## Run

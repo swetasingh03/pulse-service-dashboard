@@ -1,21 +1,22 @@
+// Prefer the canonical label when two differently spelled records conflict.
 export function clean(data) {
+  const key = (r, name) => JSON.stringify([r.date, r.region, name]);
+  const labels = new Set(data.map((r) => key(r, r.service)));
   const seen = new Set(),
     rows = [];
   for (const r of data) {
-    const id = JSON.stringify(r);
+    const service = r.service.trim().toLowerCase();
+    if (r.service !== service && labels.has(key(r, service))) continue;
+    const id = JSON.stringify([
+      key(r, service),
+      r.requests,
+      r.errors,
+      r.p95_ms,
+      r.cost_usd,
+    ]);
     if (seen.has(id)) continue;
     seen.add(id);
-    // Conflicting mixed-case row on Oct 19. Do not guess which service owns it.
-    if (
-      r.service === "Payments-API" &&
-      data.some((x) => x.date === r.date && x.service === "payments-api")
-    )
-      continue;
-    rows.push({
-      ...r,
-      service: r.service.toLowerCase(),
-      cost_usd: r.cost_usd < 0 ? null : r.cost_usd,
-    });
+    rows.push({ ...r, service, cost_usd: r.cost_usd < 0 ? null : r.cost_usd });
   }
   return rows.sort((a, b) => a.date.localeCompare(b.date));
 }

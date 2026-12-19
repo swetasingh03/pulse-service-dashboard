@@ -30,3 +30,25 @@ test("search degradation", () =>
       [...new Set(rows.map((r) => r.date))],
     ).delta > 1.8,
   ));
+test("resolve case conflicts within one service day and region only", () => {
+  const row = {
+    date: "2026-10-01",
+    service: "billing",
+    region: "one",
+    requests: 42,
+  };
+  const other = { ...row, service: "Billing", requests: 100 };
+  assert.deepEqual(
+    clean([other, row, { ...other, region: "two" }]).map((r) => r.requests),
+    [42, 100],
+  );
+});
+test("short range compares two adjacent three-day windows", () => {
+  const days = Array.from({ length: 7 }, (_, i) => String(i));
+  const result = compare(
+    days.map((date, i) => ({ date, requests: 100, errors: i })),
+    days,
+  );
+  assert.equal(result.n, 3);
+  assert.equal(result.delta, 3);
+});

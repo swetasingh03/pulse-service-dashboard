@@ -19,11 +19,12 @@ import {
   Download,
   ChevronsUpDown,
   Search,
-  ArrowUpRight,
   ChevronDown,
   Clock3,
   TriangleAlert,
-  Sparkles,
+  Moon,
+  Sun,
+  ArrowRight,
   Globe,
   Shield,
   FileText,
@@ -34,11 +35,11 @@ import {
   X,
 } from "lucide-react";
 import { summary, compare } from "../analytics";
-import Orbit from "./Orbit";
+
 import "./style.css";
 const metrics = ["requests", "rate", "latency", "cost"];
 const titles = ["Requests", "Error rate", "Peak p95", "Cost"];
-const colors = ["#45e2c1", "#ff827f", "#af96ff", "#63bcff"];
+const colors = ["var(--blue)", "var(--red)", "var(--purple)", "var(--green)"];
 const icons = [Activity, TriangleAlert, Clock3];
 const serviceIcons = {
   search: Search,
@@ -86,7 +87,7 @@ function Chart({ data, i, mini = false }) {
           {!mini && (
             <CartesianGrid
               vertical={false}
-              stroke="#2a313d"
+              stroke="var(--line)"
               strokeDasharray="4 5"
             />
           )}
@@ -115,20 +116,20 @@ function Chart({ data, i, mini = false }) {
               cursor={{ stroke: "#818797", strokeDasharray: "4 4" }}
               labelFormatter={date}
               contentStyle={{
-                background: "#141d29",
-                border: "1px solid #394654",
+                background: "var(--panel)",
+                border: "1px solid var(--line)",
                 borderRadius: 10,
               }}
               formatter={(x) => [format(x, i), titles[i]]}
             />
           )}
           <Area
-            type="monotone"
+            type="linear"
             dataKey={k}
             stroke={color}
             strokeWidth={mini ? 1.7 : 2.6}
             fill={"url(#" + id + ")"}
-            dot={false}
+            dot={!mini && data.length <= 10 ? { r: 3, fill: color } : false}
             isAnimationActive={false}
           />
         </AreaChart>
@@ -136,14 +137,92 @@ function Chart({ data, i, mini = false }) {
     </div>
   );
 }
+function ThemeSwitch() {
+  const [dark, setDark] = useState(
+    document.documentElement.dataset.theme === "dark",
+  );
+  const label = dark ? "Switch to light theme" : "Switch to dark theme";
+  return (
+    <button
+      className="theme"
+      title={label}
+      aria-label={label}
+      onClick={() => {
+        const theme = dark ? "light" : "dark";
+        document.documentElement.dataset.theme = theme;
+        setDark(!dark);
+        try {
+          localStorage.setItem("pulse-theme", theme);
+        } catch {}
+      }}
+    >
+      {dark ? <Sun /> : <Moon />}
+    </button>
+  );
+}
+
+function Review({ focus, days, service, choose }) {
+  const { name, n, recent, before, delta } = focus;
+  const rising = delta >= 0.5;
+  const windows = [days.slice(-2 * n, -n), days.slice(-n)];
+  return (
+    <aside>
+      <strong className={rising ? "alert" : ""}>
+        {rising ? <TriangleAlert /> : <Activity />}
+        {rising ? "Needs attention" : "Error comparison"}
+      </strong>
+      <h2>{name}</h2>
+      <p>
+        {rising
+          ? "Error rate rose by " +
+            delta.toFixed(2) +
+            " percentage points. Check recent releases and upstream errors."
+          : Math.abs(delta) < 0.5
+            ? "Error rate stayed within 0.5 percentage points of the prior period."
+            : "Error rate fell by " +
+              Math.abs(delta).toFixed(2) +
+              " percentage points."}
+      </p>
+      {[before, recent].map((stats, i) => (
+        <div className="bar" key={i}>
+          <div className="row">
+            <span>
+              {date(windows[i][0])} – {date(windows[i].at(-1))}
+            </span>
+            <b>{format(stats.rate, 1)}</b>
+          </div>
+          <div className="track">
+            <div
+              style={{
+                width:
+                  (100 * stats.rate) /
+                    Math.max(recent.rate, before.rate, 0.001) +
+                  "%",
+                background: i
+                  ? rising
+                    ? "var(--red)"
+                    : "var(--blue)"
+                  : "var(--neutral)",
+              }}
+            />
+          </div>
+        </div>
+      ))}
+      <button onClick={() => choose(service ? "" : name, 1)}>
+        {service ? "Back to all services" : "Inspect " + name}
+        <ArrowRight />
+      </button>
+    </aside>
+  );
+}
 function App({ rows }) {
   const [service, setService] = useState(""),
     [range, setRange] = useState(30),
-    [index, setIndex] = useState(0),
+    [index, setIndex] = useState(1),
     [query, setQuery] = useState(""),
     [sort, setSort] = useState(["rate", -1]);
   const modal = useRef();
-  const names = Object.keys(serviceIcons).sort();
+  const names = [...new Set(rows.map((r) => r.service))].sort();
   const days = [...new Set(rows.map((r) => r.date))].slice(-range);
   const selected = rows.filter(
     (r) => days.includes(r.date) && (!service || service === r.service),
@@ -165,7 +244,7 @@ function App({ rows }) {
       };
     });
   const focus = services.reduce((a, b) => (a.delta > b.delta ? a : b));
-  const alarm = focus.delta >= 0.5;
+
   const table = services
     .filter((s) => s.name.includes(query.trim().toLowerCase()))
     .sort(
@@ -179,7 +258,7 @@ function App({ rows }) {
     setService(name);
     setIndex(i);
     setQuery("");
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0, behavior: "auto" });
   }
   function download() {
     const csv = [
@@ -207,7 +286,9 @@ function App({ rows }) {
       <header>
         <nav>
           <strong>
-            <Activity size={31} strokeWidth={3} />
+            <i className="brand">
+              <Activity size={23} strokeWidth={2.5} />
+            </i>
             Pulse
           </strong>
           <a href="#overview">
@@ -222,7 +303,7 @@ function App({ rows }) {
             <Database />
             Data quality
           </button>
-          <span className="avatar">SS</span>
+          <ThemeSwitch />
         </nav>
       </header>
       <main id="overview">
@@ -230,8 +311,8 @@ function App({ rows }) {
           <div>
             <h1>Service overview</h1>
             <span>
-              {service || "8 services"} <em>•</em> {date(days[0])} –{" "}
-              {date(days.at(-1))}, 2026
+              {service || names.length + " services"} <em>•</em> {date(days[0])}{" "}
+              – {date(days.at(-1))}, 2026
             </span>
           </div>
           <div className="filters">
@@ -271,6 +352,7 @@ function App({ rows }) {
             <button
               key={i}
               className="card"
+              aria-pressed={i === index}
               style={{ "--accent": colors[i] }}
               onClick={() => setIndex(i)}
             >
@@ -284,9 +366,17 @@ function App({ rows }) {
               <small>
                 {
                   [
-                    num(totals.requests) + " requests",
+                    compact(
+                      Math.round(
+                        totals.requests /
+                          daily.filter((d) => d.requests != null).length,
+                      ),
+                    ) + " per reported day",
                     num(totals.errors) + " errors",
-                    "Highest daily p95",
+                    "Peak on " +
+                      date(
+                        daily.find((d) => d.latency === totals.latency).date,
+                      ),
                   ][i]
                 }
               </small>
@@ -297,7 +387,7 @@ function App({ rows }) {
         <section className="middle">
           <article>
             <div className="row">
-              <h2>Usage trends</h2>
+              <h2>Daily trends</h2>
               <div className="tabs">
                 {titles.map((t, i) => (
                   <button
@@ -311,29 +401,20 @@ function App({ rows }) {
               </div>
             </div>
             <Chart data={daily} i={index} />
-          </article>
-          <aside>
-            <Orbit />
-            <strong>
-              <Sparkles />
-              Priority insight
-            </strong>
-            <div className="insight">
-              <h2>
-                {focus.name} {alarm ? "needs attention" : "error trend"}
-              </h2>
-              <p>
-                Error rate {focus.delta > 0 ? "rose" : "fell"} from{" "}
-                <b>{format(focus.before.rate, 1)}</b> to{" "}
-                <b>{format(focus.recent.rate, 1)}</b> over the last {focus.n}{" "}
-                days compared with the previous {focus.n}.
-              </p>
-              <button onClick={() => choose(service ? "" : focus.name, 1)}>
-                {service ? "View all services" : "Inspect " + focus.name}
-                <ArrowUpRight />
-              </button>
+            <div className="caption">
+              <span style={{ background: colors[index] }} />
+              {titles[index]} · {service || "All services"}
+              {index === 2 ? " (ms)" : index === 3 ? " (USD)" : ""}
+              {selected.length < services.length * days.length ||
+              (index === 3 && selected.some((r) => r.cost_usd == null)) ||
+              (index === 2 && selected.some((r) => r.p95_ms == null)) ? (
+                <button onClick={() => modal.current.showModal()}>
+                  Partial data · See notes
+                </button>
+              ) : null}
             </div>
-          </aside>
+          </article>
+          <Review {...{ focus, days, service, choose }} />
         </section>
         <article id="services">
           <div className="row">
@@ -366,7 +447,16 @@ function App({ rows }) {
               <thead>
                 <tr>
                   {["name", "region", ...metrics, "delta"].map((k, i) => (
-                    <th key={k}>
+                    <th
+                      key={k}
+                      aria-sort={
+                        sort[0] === k
+                          ? sort[1] > 0
+                            ? "ascending"
+                            : "descending"
+                          : "none"
+                      }
+                    >
                       <button
                         onClick={() =>
                           setSort([k, k === sort[0] ? -sort[1] : -1])
@@ -389,7 +479,7 @@ function App({ rows }) {
               </thead>
               <tbody>
                 {table.map((r) => {
-                  const Icon = serviceIcons[r.name];
+                  const Icon = serviceIcons[r.name] ?? Boxes;
                   return (
                     <tr key={r.name}>
                       <td>
@@ -422,7 +512,7 @@ function App({ rows }) {
           {!table.length && (
             <p>
               No matching services.{" "}
-              <button onClick={() => choose("")}>Clear filters</button>
+              <button onClick={() => setQuery("")}>Clear search</button>
             </p>
           )}
           <footer>
@@ -466,8 +556,11 @@ function App({ rows }) {
 const root = createRoot(document.getElementById("root"));
 async function start() {
   try {
-    const rows =
-      window.previewData ?? (await fetch("/api/usage").then((r) => r.json()));
+    const rows = await fetch("/api/usage").then((r) => {
+      if (!r.ok) throw Error("Usage unavailable");
+      return r.json();
+    });
+    if (!Array.isArray(rows) || !rows.length) throw Error("Empty dataset");
     root.render(<App rows={rows} />);
   } catch {
     root.render(
