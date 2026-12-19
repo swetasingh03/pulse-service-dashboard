@@ -15,7 +15,8 @@ import {
   Layers,
   Database,
   Boxes,
-  CalendarDays,
+  Link2,
+  Check,
   Download,
   ChevronsUpDown,
   Search,
@@ -34,7 +35,8 @@ import {
   BookOpen,
   X,
 } from "lucide-react";
-import { summary, compare } from "../analytics";
+import DateFilter from "./DateFilter";
+import { summary, compare, validSnapshot } from "../analytics";
 
 import "./style.css";
 const metrics = ["requests", "rate", "latency", "cost"];
@@ -114,7 +116,7 @@ function Chart({ data, i, mini = false }) {
           {!mini && (
             <Tooltip
               cursor={{ stroke: "#818797", strokeDasharray: "4 4" }}
-              labelFormatter={date}
+              labelFormatter={(x) => (x ? date(x) : "")}
               contentStyle={{
                 background: "var(--panel)",
                 border: "1px solid var(--line)",
@@ -163,6 +165,28 @@ function ThemeSwitch() {
 
 function Review({ focus, days, service, choose }) {
   const { name, n, recent, before, delta } = focus;
+  if (delta == null)
+    return (
+      <aside>
+        <strong>
+          <Activity />
+          Coverage
+        </strong>
+        <h2>{name}</h2>
+        <p>
+          {!n
+            ? "Select at least two dates to compare error rates."
+            : "A comparison needs two complete periods with traffic. Missing days are excluded from totals."}
+        </p>
+        <p>
+          {focus.count} of {days.length} days reported.
+        </p>
+        <button onClick={() => choose(service ? "" : name, 1)}>
+          {service ? "Back to all services" : "Inspect " + name}
+          <ArrowRight />
+        </button>
+      </aside>
+    );
   const rising = delta >= 0.5;
   const windows = [days.slice(-2 * n, -n), days.slice(-n)];
   return (
@@ -215,20 +239,98 @@ function Review({ focus, days, service, choose }) {
     </aside>
   );
 }
+function HistoryStrip({ rows, days, name }) {
+  return (
+    <div className="history" aria-label={name + " daily error rates"}>
+      {days.map((day) => {
+        const { rate } = summary(
+          rows.filter((r) => r.service === name && r.date === day),
+        );
+        return (
+          <span
+            key={day}
+            title={date(day) + " · " + format(rate, 1)}
+            style={{
+              background:
+                rate == null
+                  ? "var(--line)"
+                  : rate >= 2
+                    ? "var(--red)"
+                    : rate >= 1
+                      ? "#e69c37"
+                      : rate >= 0.5
+                        ? "var(--blue)"
+                        : "color-mix(in srgb,var(--blue) 32%,var(--panel))",
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+}
 function App({ rows }) {
-  const [service, setService] = useState(""),
-    [range, setRange] = useState(30),
-    [index, setIndex] = useState(1),
+  const dates = [...new Set(rows.map((r) => r.date))].sort();
+  const names = [...new Set(rows.map((r) => r.service))].sort();
+  const params = new URLSearchParams(location.search);
+  const start = params.get("from"),
+    end = params.get("to");
+  const initial = dates.includes(start) && dates.includes(end) && start <= end;
+  const [custom, setCustom] = useState(initial ? [start, end] : null);
+  const [copied, setCopied] = useState("");
+  const [detail, setDetail] = useState(params.get("view") === "daily");
+  const [service, setService] = useState(
+      names.includes(params.get("service")) ? params.get("service") : "",
+    ),
+    [range, setRange] = useState(
+      initial
+        ? 0
+        : [7, 14, 30].includes(+params.get("days"))
+          ? +params.get("days")
+          : 30,
+    ),
+    [index, setIndex] = useState(
+      metrics.includes(params.get("metric"))
+        ? metrics.indexOf(params.get("metric"))
+        : 1,
+    ),
     [query, setQuery] = useState(""),
     [sort, setSort] = useState(["rate", -1]);
   const modal = useRef();
-  const names = [...new Set(rows.map((r) => r.service))].sort();
-  const days = [...new Set(rows.map((r) => r.date))].slice(-range);
+  const days = range
+    ? dates.slice(-range)
+    : dates.filter((d) => d >= custom[0] && d <= custom[1]);
+  function apply(n, from, to) {
+    setRange(n);
+    setCustom(n ? null : [from, to]);
+  }
+  React.useEffect(() => {
+    const url = new URL(location.href);
+    url.search = "";
+    if (detail) url.searchParams.set("view", "daily");
+    if (service) url.searchParams.set("service", service);
+    if (!range) {
+      url.searchParams.set("from", custom[0]);
+      url.searchParams.set("to", custom[1]);
+    } else if (range !== 30) url.searchParams.set("days", range);
+    if (index !== 1) url.searchParams.set("metric", metrics[index]);
+    history.replaceState(null, "", url);
+    setCopied("");
+  }, [service, range, custom, index, detail]);
+  async function share() {
+    try {
+      await navigator.clipboard.writeText(location.href.split("#")[0]);
+      setCopied("Link copied");
+    } catch {
+      setCopied("Copy URL from address bar");
+    }
+    setTimeout(() => setCopied(""), 2400);
+  }
   const selected = rows.filter(
     (r) => days.includes(r.date) && (!service || service === r.service),
   );
   const daily = days.map((date) => ({
     date,
+    reported: selected.filter((r) => r.date === date).length,
     ...summary(selected.filter((r) => r.date === date)),
   }));
   const totals = summary(selected);
@@ -238,43 +340,74 @@ function App({ rows }) {
       const group = selected.filter((r) => r.service === name);
       return {
         name,
-        region: group[0].region,
+        count: group.length,
+        region: rows.find((r) => r.service === name).region,
         ...summary(group),
         ...compare(group, days),
       };
     });
-  const focus = services.reduce((a, b) => (a.delta > b.delta ? a : b));
+  const focus = services.reduce((a, b) =>
+    (a.delta ?? -Infinity) >= (b.delta ?? -Infinity) ? a : b,
+  );
 
   const table = services
     .filter((s) => s.name.includes(query.trim().toLowerCase()))
-    .sort(
-      (a, b) =>
-        sort[1] *
-        (typeof a[sort[0]] === "number"
-          ? a[sort[0]] - b[sort[0]]
-          : a[sort[0]].localeCompare(b[sort[0]])),
+    .sort((a, b) =>
+      a[sort[0]] == null
+        ? b[sort[0]] == null
+          ? 0
+          : 1
+        : b[sort[0]] == null
+          ? -1
+          : sort[1] *
+            (typeof a[sort[0]] === "number"
+              ? a[sort[0]] - b[sort[0]]
+              : a[sort[0]].localeCompare(b[sort[0]])),
     );
   function choose(name, i = index) {
     setService(name);
+    setDetail(Boolean(name));
     setIndex(i);
     setQuery("");
     window.scrollTo({ top: 0, behavior: "auto" });
   }
   function download() {
-    const csv = [
-      "service,region,requests,errors,error_rate_pct,peak_p95_ms,known_cost_usd",
-      ...table.map((r) =>
-        [
-          r.name,
-          r.region,
-          r.requests,
-          r.errors,
-          r.rate.toFixed(4),
-          r.latency,
-          r.cost,
-        ].join(","),
-      ),
-    ].join("\n");
+    const csv = detail
+      ? [
+          "date,service,requests,errors,error_rate_pct,peak_p95_ms,known_cost_usd,services_reported,services_expected",
+          ...daily
+            .slice()
+            .reverse()
+            .map((r) =>
+              [
+                r.date,
+                service || "all",
+                r.requests,
+                r.requests == null ? null : r.errors,
+                r.rate?.toFixed(4),
+                r.latency,
+                r.cost,
+                r.reported,
+                services.length,
+              ].join(","),
+            ),
+        ].join("\n")
+      : [
+          "service,region,requests,errors,error_rate_pct,peak_p95_ms,known_cost_usd,days_reported,days_expected",
+          ...table.map((r) =>
+            [
+              r.name,
+              r.region,
+              r.requests,
+              r.requests == null ? null : r.errors,
+              r.rate?.toFixed(4),
+              r.latency,
+              r.cost,
+              r.count,
+              days.length,
+            ].join(","),
+          ),
+        ].join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
     a.download = "pulse-" + days[0] + "-to-" + days.at(-1) + ".csv";
@@ -309,10 +442,10 @@ function App({ rows }) {
       <main id="overview">
         <div className="row heading">
           <div>
-            <h1>Service overview</h1>
+            <h1>{service || "Service overview"}</h1>
             <span>
-              {service || names.length + " services"} <em>•</em> {date(days[0])}{" "}
-              – {date(days.at(-1))}, 2026
+              {service ? focus.region : names.length + " services"} <em>•</em>{" "}
+              {date(days[0])} – {date(days.at(-1))}, 2026
             </span>
           </div>
           <div className="filters">
@@ -330,21 +463,20 @@ function App({ rows }) {
               </select>
               <ChevronDown />
             </label>
-            <label>
-              <CalendarDays />
-              <select
-                aria-label="Date range"
-                value={range}
-                onChange={(e) => setRange(+e.target.value)}
-              >
-                {[7, 14, 30].map((n) => (
-                  <option key={n} value={n}>
-                    Last {n} days
-                  </option>
-                ))}
-              </select>
-              <ChevronDown />
-            </label>
+            <DateFilter {...{ dates, days, range, apply }} />
+            <button
+              className="theme share"
+              aria-label="Copy filtered link"
+              title="Copy filtered link"
+              onClick={share}
+            >
+              {copied === "Link copied" ? <Check /> : <Link2 />}
+            </button>
+            {copied && (
+              <span className="toast" role="status">
+                {copied}
+              </span>
+            )}
           </div>
         </div>
         <section className="cards">
@@ -364,21 +496,21 @@ function App({ rows }) {
               </span>
               <b>{format(totals[metrics[i]], i, true)}</b>
               <small>
-                {
-                  [
-                    compact(
-                      Math.round(
-                        totals.requests /
-                          daily.filter((d) => d.requests != null).length,
-                      ),
-                    ) + " per reported day",
-                    num(totals.errors) + " errors",
-                    "Peak on " +
-                      date(
-                        daily.find((d) => d.latency === totals.latency).date,
-                      ),
-                  ][i]
-                }
+                {totals[metrics[i]] == null
+                  ? "No reading"
+                  : [
+                      compact(
+                        Math.round(
+                          totals.requests /
+                            daily.filter((d) => d.requests != null).length,
+                        ),
+                      ) + " per reported day",
+                      num(totals.errors) + " errors",
+                      "Peak on " +
+                        date(
+                          daily.find((d) => d.latency === totals.latency).date,
+                        ),
+                    ][i]}
               </small>
               <Chart mini data={daily} i={i} />
             </button>
@@ -400,7 +532,19 @@ function App({ rows }) {
                 ))}
               </div>
             </div>
-            <Chart data={daily} i={index} />
+            {days.length === 1 ||
+            daily.every((d) => d[metrics[index]] == null) ? (
+              <div className="single">
+                <h2>{format(totals[metrics[index]], index)}</h2>
+                <p>
+                  {totals[metrics[index]] == null
+                    ? "No reading for this selection."
+                    : "Select more dates to see the trend."}
+                </p>
+              </div>
+            ) : (
+              <Chart data={daily} i={index} />
+            )}
             <div className="caption">
               <span style={{ background: colors[index] }} />
               {titles[index]} · {service || "All services"}
@@ -409,7 +553,12 @@ function App({ rows }) {
               (index === 3 && selected.some((r) => r.cost_usd == null)) ||
               (index === 2 && selected.some((r) => r.p95_ms == null)) ? (
                 <button onClick={() => modal.current.showModal()}>
-                  Partial data · See notes
+                  {selected.length < services.length * days.length
+                    ? selected.length +
+                      " of " +
+                      services.length * days.length +
+                      " records · See notes"
+                    : "Partial data · See notes"}
                 </button>
               ) : null}
             </div>
@@ -419,22 +568,33 @@ function App({ rows }) {
         <article id="services">
           <div className="row">
             <h2>
-              Service breakdown <small>{table.length}</small>
+              {detail ? "Daily breakdown" : "Service breakdown"}{" "}
+              <small>{detail ? daily.length : table.length}</small>
             </h2>
             <div className="filters">
-              <label>
-                <Search />
-                <input
-                  type="search"
-                  placeholder="Search services"
-                  aria-label="Search services"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-              </label>
+              <div className="tabs">
+                <button aria-pressed={!detail} onClick={() => setDetail(false)}>
+                  Services
+                </button>
+                <button aria-pressed={detail} onClick={() => setDetail(true)}>
+                  By day
+                </button>
+              </div>
+              {!detail && (
+                <label>
+                  <Search />
+                  <input
+                    type="search"
+                    placeholder="Search services"
+                    aria-label="Search services"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                </label>
+              )}
               <button
                 className="export"
-                disabled={!table.length}
+                disabled={!detail && !table.length}
                 onClick={download}
               >
                 <Download />
@@ -443,80 +603,155 @@ function App({ rows }) {
             </div>
           </div>
           <div className="scroll">
-            <table>
-              <thead>
-                <tr>
-                  {["name", "region", ...metrics, "delta"].map((k, i) => (
-                    <th
-                      key={k}
-                      aria-sort={
-                        sort[0] === k
-                          ? sort[1] > 0
-                            ? "ascending"
-                            : "descending"
-                          : "none"
-                      }
-                    >
-                      <button
-                        onClick={() =>
-                          setSort([k, k === sort[0] ? -sort[1] : -1])
+            {detail ? (
+              <table className="daily">
+                <thead>
+                  <tr>
+                    {[
+                      "Day",
+                      "Errors",
+                      "Requests",
+                      "Error rate",
+                      "Peak p95",
+                      "Cost",
+                    ].map((h) => (
+                      <th key={h}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {daily
+                    .slice()
+                    .reverse()
+                    .map((d) => (
+                      <tr key={d.date}>
+                        <td>
+                          {date(d.date)}
+                          {d.reported < services.length && (
+                            <small className="partial">
+                              {" "}
+                              · {d.reported}/{services.length}
+                            </small>
+                          )}
+                        </td>
+                        <td>{d.requests == null ? "—" : num(d.errors)}</td>
+                        {metrics.map((key, i) => (
+                          <td key={key}>{format(d[key], i)}</td>
+                        ))}
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            ) : (
+              <table>
+                <thead>
+                  <tr>
+                    {["name", "region", ...metrics, "delta"].map((k, i) => (
+                      <th
+                        key={k}
+                        aria-sort={
+                          sort[0] === k
+                            ? sort[1] > 0
+                              ? "ascending"
+                              : "descending"
+                            : "none"
                         }
                       >
-                        {["Service", "Region", ...titles, "Error trend"][i]}
-                        {sort[0] === k ? (
-                          sort[1] > 0 ? (
-                            "↑"
+                        <button
+                          onClick={() =>
+                            setSort([k, k === sort[0] ? -sort[1] : -1])
+                          }
+                        >
+                          {["Service", "Region", ...titles, "Error trend"][i]}
+                          {sort[0] === k ? (
+                            sort[1] > 0 ? (
+                              "↑"
+                            ) : (
+                              "↓"
+                            )
                           ) : (
-                            "↓"
-                          )
-                        ) : (
-                          <ChevronsUpDown size={13} />
-                        )}
-                      </button>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {table.map((r) => {
-                  const Icon = serviceIcons[r.name] ?? Boxes;
-                  return (
-                    <tr key={r.name}>
-                      <td>
-                        <button onClick={() => choose(r.name)}>
-                          <i>
-                            <Icon />
-                          </i>
-                          {r.name}
+                            <ChevronsUpDown size={13} />
+                          )}
                         </button>
-                      </td>
-                      <td>{r.region}</td>
-                      {metrics.map((k, i) => (
-                        <td key={k}>{format(r[k], i)}</td>
-                      ))}
-                      <td>
-                        <span className={r.delta >= 0.5 ? "red" : "green"}>
-                          {r.delta >= 0.5
-                            ? "● Rising"
-                            : r.delta <= -0.5
-                              ? "● Falling"
-                              : "● Stable"}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      </th>
+                    ))}
+                    <th>Error history</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {table.map((r) => {
+                    const Icon = serviceIcons[r.name] ?? Boxes;
+                    return (
+                      <tr key={r.name}>
+                        <td>
+                          <button onClick={() => choose(r.name)}>
+                            <i>
+                              <Icon />
+                            </i>
+                            {r.name}
+                          </button>
+                        </td>
+                        <td>{r.region}</td>
+                        {metrics.map((k, i) => (
+                          <td key={k}>{format(r[k], i)}</td>
+                        ))}
+                        <td>
+                          <span
+                            className={
+                              r.delta == null
+                                ? ""
+                                : r.delta >= 0.5
+                                  ? "red"
+                                  : "green"
+                            }
+                          >
+                            {r.delta == null
+                              ? "—"
+                              : r.delta >= 0.5
+                                ? "● Rising"
+                                : r.delta <= -0.5
+                                  ? "● Falling"
+                                  : "● Stable"}
+                          </span>
+                        </td>
+                        <td>
+                          <HistoryStrip
+                            rows={selected}
+                            days={days}
+                            name={r.name}
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
           </div>
-          {!table.length && (
+          {!detail && !table.length && (
             <p>
               No matching services.{" "}
               <button onClick={() => setQuery("")}>Clear search</button>
             </p>
           )}
           <footer>
-            Trend compares the last {focus.n} days with the preceding {focus.n}.
+            {!detail && (
+              <div className="legend">
+                Daily error rate <span>Below 0.5%</span>
+                <span>0.5–1%</span>
+                <span>1–2%</span>
+                <span>2%+</span> · Oldest to newest
+              </div>
+            )}
+            {detail
+              ? "Newest dates first. Missing readings appear as a dash."
+              : focus.n
+                ? "Trend compares the last " +
+                  focus.n +
+                  " days with the preceding " +
+                  focus.n +
+                  "."
+                : "Select more dates to compare trends."}{" "}
             Costs exclude unverified entries.{" "}
             <button onClick={() => modal.current.showModal()}>
               See data notes
@@ -556,17 +791,25 @@ function App({ rows }) {
 const root = createRoot(document.getElementById("root"));
 async function start() {
   try {
-    const rows = await fetch("/api/usage").then((r) => {
+    const rows = await fetch("/api/usage", {
+      signal: AbortSignal.timeout(12000),
+    }).then((r) => {
       if (!r.ok) throw Error("Usage unavailable");
       return r.json();
     });
-    if (!Array.isArray(rows) || !rows.length) throw Error("Empty dataset");
+    if (!validSnapshot(rows)) throw Error("Empty dataset");
     root.render(<App rows={rows} />);
   } catch {
     root.render(
-      <main>
-        Unable to load service data.{" "}
-        <button onClick={() => location.reload()}>Retry</button>
+      <main role="alert">
+        <article>
+          <h2>Couldn’t load service data</h2>
+          <p>
+            Check your connection and try again. Your filters are saved in the
+            URL.
+          </p>
+          <button onClick={() => location.reload()}>Retry</button>
+        </article>
       </main>,
     );
   }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { clean, summary, compare } from "./analytics.js";
+import { clean, summary, compare, validSnapshot } from "./analytics.js";
 import raw from "./service-usage.json" with { type: "json" };
 const rows = clean(raw);
 test("deduplicate and quarantine the conflicting label", () => {
@@ -52,3 +52,24 @@ test("short range compares two adjacent three-day windows", () => {
   assert.equal(result.n, 3);
   assert.equal(result.delta, 3);
 });
+test("reject malformed API payloads", () => {
+  assert.equal(validSnapshot(rows), true);
+  for (const patch of [
+    { date: "2026-02-31" },
+    { requests: -1 },
+    { errors: Infinity },
+    { p95_ms: "99" },
+    { service: "=formula" },
+  ])
+    assert.equal(validSnapshot([{ ...rows[0], ...patch }]), false);
+});
+test("one date has no baseline", () =>
+  assert.equal(compare(rows, ["2026-10-01"]).delta, null));
+test("missing gateway day suppresses trend", () =>
+  assert.equal(
+    compare(
+      rows.filter((r) => r.service === "web-gateway"),
+      ["2026-10-18", "2026-10-19", "2026-10-20", "2026-10-21"],
+    ).delta,
+    null,
+  ));

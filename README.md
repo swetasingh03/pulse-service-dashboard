@@ -19,3 +19,9 @@ React, Recharts and a canvas animation render a small snapshot served by GET /ap
 - Divide summed errors by summed requests. Peak p95 is the maximum daily service p95, since a global percentile cannot be reconstructed here.
 - Compare the last seven days with the previous seven (three vs three for the shortest filter). Rank by percentage-point change. A 0.5 point shift triggers a trend label, an illustrative threshold. Search rises from 0.84% to 2.70% in the last week. Check recent search deployments and dependencies before drawing conclusions.
 - Date labels and service icons target this fixed export. With another iteration I would move anomaly resolution into an auditable ingestion step and compare each service against its own agreed objectives.
+
+## Investigation workflow
+
+Select **Custom dates** to isolate an incident. The error history runs left to right, one cell per day. Color boundaries are 0.5%, 1% and 2% error rate. These are display bands, separate from the change threshold. Open a service to see the exact daily counts, latency and cost. The link button copies the service, dates, metric and table view. Text search and column ordering stay local.
+
+A trend requires two complete windows with traffic. The window length is half the selected days rounded down, capped at seven. Missing observations and insufficient history yield a dash. CSV exports include reported and expected coverage, with missing readings left blank. The API response is validated before rendering. A failed or malformed response offers a retry with the selection preserved.

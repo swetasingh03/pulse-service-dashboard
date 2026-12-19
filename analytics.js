@@ -39,15 +39,44 @@ export function summary(rows) {
 export function compare(rows, days) {
   const n = Math.min(7, Math.floor(days.length / 2));
   const windowStats = (d) => summary(rows.filter((r) => d.includes(r.date)));
-  const recent = windowStats(days.slice(-n)),
+  const complete =
+    n > 0 &&
+    days.slice(-2 * n).every((day) => rows.some((r) => r.date === day));
+  const recent = windowStats(n ? days.slice(-n) : []),
     before = windowStats(days.slice(-2 * n, -n));
   return {
     recent,
     before,
     n,
     delta:
-      recent.rate == null || before.rate == null
+      !complete || recent.rate == null || before.rate == null
         ? null
         : recent.rate - before.rate,
   };
+}
+
+export function validSnapshot(rows) {
+  const count = (x) => Number.isSafeInteger(x) && x >= 0;
+  const optional = (x) => x === null || (Number.isFinite(x) && x >= 0);
+  return (
+    Array.isArray(rows) &&
+    rows.length > 0 &&
+    rows.every(
+      (r) =>
+        r &&
+        typeof r.date === "string" &&
+        /^\d{4}-\d{2}-\d{2}$/.test(r.date) &&
+        Number.isFinite(Date.parse(r.date)) &&
+        new Date(r.date).toISOString().startsWith(r.date) &&
+        typeof r.service === "string" &&
+        /^[a-z0-9][a-z0-9-]*$/.test(r.service) &&
+        typeof r.region === "string" &&
+        /^[a-z0-9][a-z0-9-]*$/.test(r.region) &&
+        count(r.requests) &&
+        count(r.errors) &&
+        r.errors <= r.requests &&
+        optional(r.p95_ms) &&
+        optional(r.cost_usd),
+    )
+  );
 }
